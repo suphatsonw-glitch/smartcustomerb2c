@@ -65,7 +65,7 @@ th{color:var(--acx);background:var(--ac);font-weight:600}
     <button id="clr">ล้างทั้งหมด</button>
   </div>
   <div class="msg" id="msg"></div>
-  <details id="trWrap" hidden style="margin-top:10px"><summary>ข้อความที่ Claude ถอดได้จากรูป (แก้ไขได้ แล้วกดแยกใหม่)</summary>
+  <details id="trWrap" hidden style="margin-top:10px"><summary>ข้อความที่ถอดได้จากรูป (แก้ไขได้ แล้วกดแยกใหม่)</summary>
     <textarea id="tr" style="margin-top:8px"></textarea>
     <div class="row"><button id="reparse">แยกข้อมูลจากข้อความนี้ใหม่</button></div>
   </details>
@@ -73,7 +73,7 @@ th{color:var(--acx);background:var(--ac);font-weight:600}
 
 <section class="card">
   <h2>2) ตรวจและแก้ไขข้อมูล</h2>
-  <div class="hint">ช่องกรอบแดง = ช่องบังคับ (***) ที่ยังว่าง · ช่องกรอบเขียว = Claude อ่านเติมให้ ควรตรวจก่อนคัดลอก</div>
+  <div class="hint">ช่องกรอบแดง = ช่องบังคับ (***) ที่ยังว่าง · ช่องกรอบเขียว = อ่านจากรูปเติมให้อัตโนมัติ ควรตรวจก่อนคัดลอก</div>
   <div class="hint" id="warn" hidden></div>
   <div class="grid" id="grid"></div>
 </section>
@@ -378,10 +378,32 @@ $("cSave").onclick=async()=>{const m=$("cmsg");
   try{const d=await api("customerSave",{data,cols:COLS.map(c=>[c[0],c[1]])});m.className="msg ok";m.textContent="✓ บันทึกลงชีตแล้ว ("+(d.updated?"อัปเดตรายการเดิม":"รายการใหม่")+")";loadHist()}
   catch(e){m.className="msg er";m.textContent="บันทึกไม่สำเร็จ: "+e.message}};
 build();loadHist();
+/* นอก Claude (เช่น GitHub): ส่งรูปให้ Apps Script อ่านด้วย Google OCR (ภาษาไทย) แล้วแยกช่องในเครื่อง */
+async function shrinkImg(f){const bmp=await createImageBitmap(f),s=Math.min(1,2000/Math.max(bmp.width,bmp.height)),c=document.createElement("canvas");
+  c.width=Math.round(bmp.width*s);c.height=Math.round(bmp.height*s);const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(bmp,0,0,c.width,c.height);return c.toDataURL("image/jpeg",0.9)}
+async function ocrRead(){
+  const m=$("msg"),t=$("txt").value.trim(),btns=[$("go"),$("reparse")];
+  if(!images.length&&!t){m.className="msg er";m.textContent="วางข้อความหรือเพิ่มรูปก่อน";return}
+  if(!images.length){const n=apply(localParse(t),false);m.className="msg ok";m.textContent="ไม่มีรูป แยกจากข้อความได้ "+n+" ช่อง";return}
+  btns.forEach(b=>b.disabled=true);m.className="msg";
+  try{const texts=[];
+    for(let i=0;i<images.length;i++){m.textContent="กำลังอ่านรูปด้วย Google OCR ("+(i+1)+"/"+images.length+") ประมาณ 5–15 วินาทีต่อรูป…";
+      const d=await api("ocrImage",{data:await shrinkImg(images[i])});texts.push(String(d.text||"").trim())}
+    const all=[t].concat(texts).filter(Boolean).join("\n");
+    if(!all.trim()){m.className="msg er";m.textContent="อ่านตัวหนังสือในรูปไม่ได้ ลองรูปที่คมชัดขึ้น หรือครอปเฉพาะส่วนที่อยู่";return}
+    $("tr").value=all;$("trWrap").hidden=false;$("trWrap").open=true;
+    const n=apply(localParse(all),true);
+    m.className="msg ok";m.textContent="อ่านรูปแล้ว แยกได้ "+n+" ช่อง · ตรวจช่องกรอบเขียวกับข้อความที่ถอดได้ ถ้าผิดให้แก้ในกล่องข้อความแล้วกด “แยกข้อมูลใหม่”";
+  }catch(e){m.className="msg er";m.textContent="อ่านรูปไม่สำเร็จ: "+e.message}
+  finally{btns.forEach(b=>b.disabled=false)}
+}
 if(typeof claude==="undefined"){
-  const g=$("go");g.disabled=true;g.textContent="อ่านด้วย Claude (ใช้ได้เฉพาะในลิงก์ Claude)";
-  $("reparse").disabled=true;
-  $("msg").textContent="เปิดไฟล์นี้นอก Claude: ใช้ได้เฉพาะปุ่ม “แยกจากข้อความแบบเร็ว” ส่วนการอ่านรูปต้องเปิดผ่านลิงก์ใน Claude";
+  const g=$("go");
+  if(SYNC_URL){
+    g.textContent="📷 อ่านรูปด้วย Google OCR";g.onclick=ocrRead;
+    $("reparse").onclick=()=>{const t=$("tr").value.trim();if(!t)return;const n=apply(localParse(t),true);const m=$("msg");m.className="msg ok";m.textContent="แยกใหม่ได้ "+n+" ช่อง"};
+    $("msg").textContent="อ่านรูปผ่านชีตกลาง (Google OCR ภาษาไทย) · ข้อความแยกในเครื่องได้ทันทีด้วยปุ่มแยกแบบเร็ว";
+  }else{g.disabled=true;g.textContent="อ่านรูป (ต้องเชื่อมชีตกลาง)";$("reparse").disabled=true}
 }
 </script>
 </body>
